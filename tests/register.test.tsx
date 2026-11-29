@@ -322,3 +322,43 @@ test('hover details carry context breakdown, cache and speed averages', async ($
   })()
   expect(boxes.some(b => b.props.display === 'none' || b.props.hover !== undefined)).toBe(false)
 })
+
+test('the pane menu hides and shows each band item, and stores the choice', async ($, on) => {
+  const stored: Record<string, unknown> = {}
+  const { clock } = engine(on, stored)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1000)
+  let band = await text($, BAND)
+  expect(band).toContain('22%')
+  expect(band).toContain('origin/feat')
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['band-git', 'band-ctx', 'band-cache', 'band-ttft', 'band-tps', 'band-lim-five_hour', 'band-lim-seven_day']) {
+    expect(await pane.find({ type: 'Button', key })).toBeDefined()
+  }
+  await pane.press({ key: 'band-lim-five_hour' })
+  await pane.press({ key: 'band-git' })
+  await pane.unmount()
+
+  band = await text($, BAND)
+  expect(band).not.toContain('22%')
+  expect(band).not.toContain('origin/feat')
+  expect(band).toContain('41%')
+  expect(stored.bandHidden).toEqual(['lim-five_hour', 'git'])
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await again.find({ type: 'Button', key: 'band-git' }))?.props.label).toBe('Hidden')
+  expect((await again.find({ type: 'Button', key: 'band-ctx' }))?.props.label).toBe('Shown')
+  await again.press({ key: 'band-lim-five_hour' })
+  await again.unmount()
+  expect(await text($, BAND)).toContain('22%')
+  expect(stored.bandHidden).toEqual(['git'])
+})
+
+test('a session starts with the items an earlier one hid, and keeps the menu button', async ($, on) => {
+  engine(on, { bandHidden: ['ctx', 'lim-five_hour', 'lim-seven_day', 'git'] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(await text($, BAND)).toBe('')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'pane' })).toBeDefined()
+  await ui.unmount()
+})

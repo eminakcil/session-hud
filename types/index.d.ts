@@ -68,6 +68,8 @@ declare module 'claude-code' {
       scheme: 'dark' | 'light'
       /** Whether the band above the prompt is drawn; `/hud band` flips it. */
       bandShown: boolean
+      /** The band items the pane's menu hid: `git`, `ctx`, `cache`, `ttft`, `tps`, `lim-<kind>`. */
+      bandHidden: string[]
     }
   }
 }

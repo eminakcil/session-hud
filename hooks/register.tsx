@@ -36,6 +36,7 @@ const git = atom({ plugin: 'session-hud', key: 'git' } as const, null as Git | n
 const now = atom({ plugin: 'session-hud', key: 'now' } as const, 0)
 const scheme = atom({ plugin: 'session-hud', key: 'scheme' } as const, 'dark' as Scheme)
 const bandShown = atom({ plugin: 'session-hud', key: 'bandShown' } as const, true)
+const bandHidden = atom({ plugin: 'session-hud', key: 'bandHidden' } as const, [] as string[])
 
 /** The `$.store` key the band's on/off choice is kept under, between sessions. */
 const BAND_KEY = 'bandShown'
@@ -44,6 +45,36 @@ const BAND_KEY = 'bandShown'
 async function restoreBand($: EngineInterface): Promise<void> {
   const stored = await $.store.get(BAND_KEY)
   await update($, bandShown, () => stored !== false)
+}
+
+/** The `$.store` key the band items hidden from the pane's menu are kept under. */
+const HIDDEN_KEY = 'bandHidden'
+
+/** The band's items the menu can show or hide, in the band's order; limits are added per kind. */
+const BAND_ITEMS: { id: string; title: string }[] = [
+  { id: 'git', title: 'Git line' },
+  { id: 'ctx', title: 'Context' },
+  { id: 'cache', title: 'Prompt cache' },
+  { id: 'ttft', title: 'Time to first token' },
+  { id: 'tps', title: 'Output speed' },
+]
+/** The limits listed in the menu before the first reading names them. */
+const DEFAULT_LIMITS = ['five_hour', 'seven_day']
+
+async function restoreHidden($: EngineInterface): Promise<void> {
+  const stored = await $.store.get(HIDDEN_KEY)
+  const ids = Array.isArray(stored) ? stored.filter((x): x is string => typeof x === 'string') : []
+  await update($, bandHidden, () => ids)
+}
+
+/** Shows or hides one band item; answers whether it is shown now. */
+async function toggleItem($: EngineInterface, id: string): Promise<boolean> {
+  const hidden = await read($, bandHidden)
+  const isShown = hidden.includes(id)
+  const next = isShown ? hidden.filter(x => x !== id) : [...hidden, id]
+  await update($, bandHidden, () => next)
+  await $.store.set(HIDDEN_KEY, next)
+  return isShown
 }
 
 async function toggleBand($: EngineInterface): Promise<boolean> {
@@ -225,6 +256,7 @@ export const register: Register = (on, options) => {
       argumentHint: '[band]',
     })
     await restoreBand($).catch(() => {})
+    await restoreHidden($).catch(() => {})
     const t = await $.clock.now()
     wroteAt = t
     await update($, now, () => t)
@@ -322,6 +354,7 @@ export const register: Register = (on, options) => {
     const g = await read($, git)
     const t = await read($, now)
     const sc = await read($, scheme)
+    const hidden = await read($, bandHidden)
 
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
@@ -483,9 +516,12 @@ export const register: Register = (on, options) => {
     }
 
     if (items.length === 0 && g === null) return next(e)
+    // Items the menu hid; with all of them hidden the menu button stays, to bring them back.
+    const shownItems = items.filter(it => !hidden.includes(it.id))
+    const gitShown = g !== null && !hidden.includes('git')
 
     // The git line, only inside a repository.
-    const gitRow = g ? (
+    const gitRow = g && gitShown ? (
       (() => {
         const { head, rest } = gitSegs(g)
         return (
@@ -517,7 +553,7 @@ export const register: Register = (on, options) => {
             </Box>
           ) : null}
           <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-            {items.map(it => (
+            {shownItems.map(it => (
               <Box key={`item-${it.id}`} flexDirection="row" alignItems="center" paddingX="xs">
                 {it.body(tipText(it.detail))}
               </Box>
@@ -551,6 +587,30 @@ export const register: Register = (on, options) => {
         {title}
       </Text>
     )
+
+    // The band's items, each with a button that shows or hides it in the band.
+    const hidden = await read($, bandHidden)
+    const limitKinds = (u?.limits ?? []).map(x => x.kind)
+    const menuItems = [
+      ...BAND_ITEMS,
+      ...(limitKinds.length > 0 ? limitKinds : DEFAULT_LIMITS).map(k => ({ id: `lim-${k}`, title: LIMIT_TITLES[k] ?? k })),
+    ]
+    const bandRows: RenderChildren[] = [section('Band')]
+    for (const item of menuItems) {
+      const isShown = !hidden.includes(item.id)
+      bandRows.push(
+        <Box key={`band-${item.id}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap="md">
+          <Text dimColor={!isShown}>{item.title}</Text>
+          <Button
+            key={`band-${item.id}`}
+            label={isShown ? 'Shown' : 'Hidden'}
+            plain
+            dimColor={!isShown}
+            onPress={() => toggleItem($, item.id)}
+          />
+        </Box>,
+      )
+    }
 
     const pair = (key: string, label: string, value: RenderChildren, color?: Tone) => (
       <Box key={key} flexDirection="row" justifyContent="space-between" gap="md">
@@ -774,6 +834,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" gap="lg" padding="sm">
         {idRow}
+        <Box flexDirection="column" gap="sm">{bandRows}</Box>
         <Box flexDirection="column" gap="sm">{repo}</Box>
         <Box flexDirection="column" gap="sm">{ctx}</Box>
         <Box flexDirection="column" gap="sm">{tok}</Box>
