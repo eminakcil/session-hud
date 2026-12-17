@@ -1,4 +1,4 @@
-import type { CacheCounts, Limit } from '../types'
+import type { CacheCounts, Limit, Usage } from '../types'
 
 export type Tone = 'success' | 'warning' | 'error'
 
@@ -134,4 +134,16 @@ export function untilText(resetsAt: string | null, now: number): string {
   if (d > 0) return `${d}d${h}h`
   if (h > 0) return `${h}h${m % 60}m`
   return `${m % 60}m`
+}
+
+/**
+ * How full the context is, 0..1 and past 1 when over: against the auto-compact
+ * threshold when auto-compaction is on, since that is where the session runs
+ * out; against the whole window otherwise.
+ */
+export function contextRatio(u: Pick<Usage, 'contextTokens' | 'contextWindow' | 'contextPercent' | 'compactAt'>): number | null {
+  if (u.contextTokens !== null && u.compactAt !== null && u.compactAt > 0) return u.contextTokens / u.compactAt
+  if (u.contextPercent !== null) return u.contextPercent / 100
+  if (u.contextTokens !== null && u.contextWindow > 0) return u.contextTokens / u.contextWindow
+  return null
 }

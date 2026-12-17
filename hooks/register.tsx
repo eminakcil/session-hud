@@ -6,6 +6,7 @@ import {
   LIMIT_NAMES,
   LIMIT_TITLES,
   clock,
+  contextRatio,
   ttlText,
   fillTone,
   hitRate,
@@ -382,8 +383,8 @@ export const register: Register = (on, options) => {
     type Item = { id: string; body: (tip: string) => RenderChildren; detail: Seg[] }
     const items: Item[] = []
 
-    const percent = u?.contextPercent ?? null
-    if (u && percent !== null) {
+    const ratio = u ? contextRatio(u) : null
+    if (u && ratio !== null) {
       const top = u.categories
         .filter(c => c.kind === 'used' && c.tokens > 0)
         .sort((a, b) => b.tokens - a.tokens)
@@ -396,13 +397,17 @@ export const register: Register = (on, options) => {
           <Box flexDirection="row" alignItems="center" gap="xs">
             {icon('context', tip)}
             {line([
-              s(`${Math.round(percent)}%`, { color: fillTone(percent / 100) }),
+              s(`${Math.round(ratio * 100)}%`, { color: fillTone(ratio) }),
               ...(u.contextTokens !== null ? [dim(` · ${tokens(u.contextTokens)}`)] : []),
             ])}
           </Box>
         ),
         detail: joinSegs([
-          [s('Context ', { strong: true }), s(`${tokens(u.contextTokens ?? 0)} / ${tokens(u.contextWindow)}`)],
+          [
+            s('Context ', { strong: true }),
+            s(`${tokens(u.contextTokens ?? 0)} / ${tokens(u.compactAt ?? u.contextWindow)}`),
+            ...(u.compactAt !== null ? [dim(` of ${tokens(u.contextWindow)} window`)] : []),
+          ],
           ...top,
           toCompact !== null ? [dim('auto-compact in '), s(tokens(toCompact))] : [],
         ]),
@@ -707,17 +712,19 @@ export const register: Register = (on, options) => {
 
     // Context
     const ctx: RenderChildren[] = [section('Context')]
-    if (u && u.contextTokens !== null) {
-      const ratio = u.contextTokens / u.contextWindow
+    const ctxRatio = u ? contextRatio(u) : null
+    if (u && u.contextTokens !== null && ctxRatio !== null) {
       const toCompact = u.compactAt !== null ? Math.max(0, u.compactAt - u.contextTokens) : null
       ctx.push(
         meter(
           'ctx',
-          `${Math.round(u.contextPercent ?? ratio * 100)}% used`,
-          `${tokens(u.contextTokens)} / ${tokens(u.contextWindow)}`,
-          ratio,
-          toHex(fillTone(ratio)),
-          toCompact !== null ? `${tokens(toCompact)} until auto-compact` : undefined,
+          `${Math.round(ctxRatio * 100)}% ${u.compactAt !== null ? 'of auto-compact' : 'used'}`,
+          `${tokens(u.contextTokens)} / ${tokens(u.compactAt ?? u.contextWindow)}`,
+          ctxRatio,
+          toHex(fillTone(ctxRatio)),
+          toCompact !== null
+            ? `${tokens(toCompact)} until auto-compact · ${tokens(u.contextWindow)} window`
+            : undefined,
         ),
       )
       const used = u.categories.filter(c => c.kind === 'used' && c.tokens > 0).sort((a, b) => b.tokens - a.tokens)

@@ -49,7 +49,7 @@ const GIT_STATUS = [
 type Counts = { input: number; read: number; write: number; output?: number }
 
 // Stands for the engine beneath the mod.
-function engine(on: On, stored: Record<string, unknown> = {}) {
+function engine(on: On, stored: Record<string, unknown> = {}, compactAt?: number) {
   const clock = mock.clock(on, { now: NOW })
   // The store in memory, kept here so a test reads what the mod wrote.
   on('store.get', (_, e) => ({ value: stored[e.key] }))
@@ -70,10 +70,24 @@ function engine(on: On, stored: Record<string, unknown> = {}) {
     if (e.argv.includes('rev-parse')) return out(0, 'C:/repo/.git/worktrees/feat\nC:/repo/.git\nC:/wt/feat\n')
     return out(1, '')
   })
-  on('session.usage', () => ({
+  on('session.usage', (_, e) => ({
     value: {
       startedAt: 0,
-      context: { tokens: 43_000, window: 1_000_000, percent: 4 },
+      context: {
+        tokens: 43_000,
+        window: 1_000_000,
+        percent: 4,
+        ...(e.breakdown && compactAt !== undefined
+          ? {
+              // Only the fields the mod reads.
+              breakdown: {
+                categories: [],
+                isAutoCompactEnabled: true,
+                autoCompactThreshold: compactAt,
+              } as never,
+            }
+          : {}),
+      },
       rateLimits: [
         // 3h24m of 5h gone, 22% used: 46 points under pace.
         { kind: 'five_hour', percentUsed: 22, resetsAt: new Date(NOW + 96 * 60_000).toISOString() },
@@ -141,6 +155,16 @@ test('the band shows context and limits with pace before any answer', async ($, 
   expect(band).toContain('41%')
   expect(band).toContain('↓42%')
   expect(band).not.toContain('tok/s')
+})
+
+test('with auto-compact on, context fills against its threshold, not the window', async ($, on) => {
+  engine(on, {}, 172_000)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // 43k of 172k is 25%; of the 1M window it would be 4%.
+  expect(await text($, BAND)).toContain('25%')
+  const pane = await text($, PANE)
+  expect(pane).toContain('25% of auto-compact')
+  expect(pane).toContain('129k until auto-compact')
 })
 
 test('a main-loop request brings cache hit, time left and speed', async ($, on) => {
