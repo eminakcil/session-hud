@@ -255,6 +255,7 @@ export const register: Register = (on, options) => {
   gitAgain = false
   gitCheckedAt = 0
   shownCache = ''
+  compactedTo = null
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -303,10 +304,12 @@ export const register: Register = (on, options) => {
     return echoed
   })
 
-  // A compaction is no turn, so no measurement follows it: redraw from its own size.
+  // A compaction is no turn, so no measurement follows it: redraw from its own
+  // size. The next request writes the new conversation to the cache afresh.
   on('session.compact', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined && e.trigger !== 'precompute' && result.messages) {
+      await update($, last, prev => (prev ? { ...prev, at: 0 } : prev)).catch(() => {})
       try {
         // Core's own count, else the breakdown's estimate of what is left.
         compactedTo =

@@ -196,6 +196,20 @@ test('a compaction redraws the context from its own size, until a response repor
   expect(band).toContain('43.0k')
 })
 
+test('a compaction leaves the prompt cache cold', async ($, on) => {
+  const { pending } = engine(on, {}, 172_000)
+  const summary = [{ role: 'user', text: 'summary', toolUses: [] }] as never
+  on('session.compact', () => ({ messages: summary, tokensAfter: 8_600 }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($, pending, { input: 100, read: 9_000, write: 900 })
+  expect(await text($, BAND)).toContain('60m')
+
+  await $.session.compact({ trigger: 'manual', messages: summary })
+  const band = await text($, BAND)
+  expect(band).toContain('cold')
+  expect(band).not.toContain('60m')
+})
+
 test('a main-loop request brings cache hit, time left and speed', async ($, on) => {
   const { clock, pending } = engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
