@@ -167,6 +167,35 @@ test('with auto-compact on, context fills against its threshold, not the window'
   expect(pane).toContain('129k until auto-compact')
 })
 
+test('a compaction redraws the context from its own size, until a response reports again', async ($, on) => {
+  engine(on, {}, 172_000)
+  const summary = [{ role: 'user', text: 'summary', toolUses: [] }] as never
+  on('session.compact', () => ({ messages: summary, tokensBefore: 43_000, tokensAfter: 8_600 }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(await text($, BAND)).toContain('25%')
+
+  // A subagent's compaction is not the main conversation's.
+  await $.session.compact({ trigger: 'manual', agentId: 'a1', messages: summary })
+  expect(await text($, BAND)).toContain('25%')
+
+  await $.session.compact({ trigger: 'manual', messages: summary })
+  let band = await text($, BAND)
+  // 8.6k of 172k is 5%.
+  expect(band).toMatch(/(^|\D)5%/)
+  expect(band).toContain('8.6k')
+
+  // A measurement that leaves the fill alone keeps the compacted size.
+  await $.session.measure({ context: { tokens: 43_000, window: 1_000_000 }, rateLimits: [], changed: ['rateLimits'] })
+  expect(await text($, BAND)).toContain('8.6k')
+
+  // The next response reports the fill: the engine's figure takes over.
+  await $.session.measure({ context: { tokens: 43_000, window: 1_000_000 }, rateLimits: [], changed: ['context'] })
+  band = await text($, BAND)
+  expect(band).toContain('25%')
+  expect(band).toContain('43.0k')
+})
+
 test('a main-loop request brings cache hit, time left and speed', async ($, on) => {
   const { clock, pending } = engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })

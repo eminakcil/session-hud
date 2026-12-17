@@ -107,6 +107,12 @@ let gitBusy = false
 let gitAgain = false
 let gitCheckedAt = 0
 let shownCache = ''
+/**
+ * The context size a compaction left, held until a response reports the fill
+ * again: until then the engine's figure is still the last answer's, from
+ * before the compaction.
+ */
+let compactedTo: number | null = null
 
 /**
  * One clock for the session. Every redraw of the band resets the pointer's
@@ -163,10 +169,11 @@ async function refreshGit($: EngineInterface) {
 async function refreshUsage($: EngineInterface, withBreakdown = false) {
   const u = await $.session.usage(withBreakdown ? { breakdown: 'summary' } : undefined)
   const b = u.context.breakdown
+  const held = compactedTo
   await update($, usage, prev => ({
-    contextTokens: u.context.tokens ?? null,
+    contextTokens: held ?? u.context.tokens ?? null,
     contextWindow: u.context.window,
-    contextPercent: u.context.percent ?? null,
+    contextPercent: held !== null ? (held / u.context.window) * 100 : (u.context.percent ?? null),
     compactAt: b ? (b.isAutoCompactEnabled ? (b.autoCompactThreshold ?? null) : null) : (prev?.compactAt ?? null),
     categories: b
       ? b.categories.map(c => ({ name: c.name, kind: c.kind, tokens: c.tokens }))
@@ -290,8 +297,28 @@ export const register: Register = (on, options) => {
 
   on('session.measure', async ($, e, next) => {
     const echoed = await next(e)
+    // A response reported the fill: the compacted size is no longer needed.
+    if (e.changed.includes('context')) compactedTo = null
     await refreshUsage($, e.changed.includes('context'))
     return echoed
+  })
+
+  // A compaction is no turn, so no measurement follows it: redraw from its own size.
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && result.messages) {
+      try {
+        // Core's own count, else the breakdown's estimate of what is left.
+        compactedTo =
+          result.tokensAfter ??
+          (await $.session.usage({ breakdown: 'summary' })).context.breakdown?.totalTokens ??
+          null
+        await refreshUsage($, true)
+      } catch {
+        // The band keeps its last figures until the next measurement.
+      }
+    }
+    return result
   })
 
   // A command or an edit may move git: read it again once the call is done.
