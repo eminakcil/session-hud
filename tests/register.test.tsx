@@ -210,6 +210,32 @@ test('a compaction leaves the prompt cache cold', async ($, on) => {
   expect(band).not.toContain('60m')
 })
 
+test('/clear and a resume start the figures afresh, an exit leaves them', async ($, on) => {
+  const { pending } = engine(on, {}, 172_000)
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const end = (reason: 'clear' | 'resume' | 'prompt_input_exit') =>
+    $.session.end({ reason, sessionId: 'S1', resume: { id: 'S1' } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($, pending, { input: 100, read: 9_000, write: 900 })
+  let band = await text($, BAND)
+  expect(band).toContain('90%')
+  expect(band).toContain('108 tok/s')
+
+  await end('prompt_input_exit')
+  expect(await text($, BAND)).toContain('108 tok/s')
+
+  for (const reason of ['clear', 'resume'] as const) {
+    await end(reason)
+    band = await text($, BAND)
+    expect(band).not.toContain('90%')
+    expect(band).not.toContain('tok/s')
+    // The old conversation's context goes; the account's limits stay.
+    expect(band).not.toContain('43.0k')
+    expect(band).toContain('22%')
+    await step($, pending, { input: 100, read: 9_000, write: 900 })
+  }
+})
+
 test('a main-loop request brings cache hit, time left and speed', async ($, on) => {
   const { clock, pending } = engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })

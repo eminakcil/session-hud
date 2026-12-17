@@ -324,6 +324,22 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // /clear and a resume end the conversation while the process goes on under
+  // another, with no session.start: its figures start afresh. The limits are
+  // the account's and stay.
+  on('session.end', async ($, e, next) => {
+    const result = await next(e)
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      compactedTo = null
+      await update($, last, () => null)
+      await update($, totals, () => ZERO)
+      await update($, agentTotals, () => ZERO)
+      await update($, speed, () => null)
+      await update($, usage, prev => (prev ? { ...prev, contextTokens: null, contextPercent: null, categories: [] } : prev))
+    }
+    return result
+  })
+
   // A command or an edit may move git: read it again once the call is done.
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
